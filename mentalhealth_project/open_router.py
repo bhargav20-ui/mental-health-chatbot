@@ -4,11 +4,12 @@ from google import genai
 
 # Load environment variables
 load_dotenv()
-print("API KEY:", os.getenv("GEMINI_API_KEY"))
 # Gemini client
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+def get_client():
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+    return genai.Client(api_key=api_key)
 
 SYSTEM_PROMPT = """
 You are a compassionate AI mental health support assistant.
@@ -81,12 +82,12 @@ User:
 {user_message}
 """
 
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
+        response = get_client().models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
             contents=prompt,
         )
 
         return response.text
 
-    except Exception as e:
-        return f"Error: {e}"
+    except Exception:
+        return "I'm having trouble generating a response right now. Please try again shortly."
