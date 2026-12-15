@@ -11,8 +11,12 @@ class Chat(models.Model):
 
 
 class ChatMessage(models.Model):
-    chat = models.ForeignKey(Chat, on_delete=models.CASCADE)  
+    chat = models.ForeignKey(Chat, on_delete=models.CASCADE, null=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     message = models.TextField()
     response = models.TextField()
     timestamp = models.DateTimeField(auto_now_add=True)
+
+class PersonalNote(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True)
+    ciphertext = models.BinaryField()

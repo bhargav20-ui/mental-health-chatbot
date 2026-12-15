@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chatbot</title>
 
 <style>
@@ -147,7 +148,7 @@ body {
     background: white;
 }
 
-input {
+#message {
     flex: 1;
     padding: 10px;
     border-radius: 8px;
@@ -169,6 +170,21 @@ button.send {
     text-align: center;
     color: #666;
 }
+
+.message {white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-container {min-width:0}
+.sidebar {overflow:auto}
+.controls {display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px 16px;background:white}
+.controls small {width:100%;color:#435368}
+.controls button, .controls select, dialog button {padding:8px;border:1px solid #bcc9dc;border-radius:8px;background:white;color:#174884;cursor:pointer}
+dialog {border:none;border-radius:16px;padding:24px;max-width:min(480px,80vw);color:#192e46}
+dialog::backdrop {background:#13263c66}
+dialog textarea,#message {font:inherit;min-width:0;resize:vertical}
+dialog textarea {box-sizing:border-box;width:100%;padding:10px}
+dialog button {margin:4px 0}
+#save-note {background:#164890;color:white}
+#forget,#clear-chats {color:#922539}
+@media(max-width:650px){.wrapper{flex-direction:column;height:100dvh}.sidebar{width:auto;max-height:15vh}.chat-container{min-height:0}.controls{font-size:13px}.controls select{max-width:150px}}
 </style>
 
 </head>
@@ -231,8 +247,9 @@ button.send {
 
         </div>
 
+        {% include "context_controls.html" %}
         <div class="input-area">
-            <input type="text" id="message" placeholder="Ask anything..." onkeydown="handleKey(event)">
+            <textarea id="message" rows="2" aria-label="Message" placeholder="Ask anything… Shift + Enter for a new line" onkeydown="handleKey(event)"></textarea>
             <button class="send" onclick="sendMessage()">Send</button>
         </div>
 
@@ -250,10 +267,11 @@ function getCSRFToken() {
         ?.split('=')[1];
 }
 
+{% include "context_controls.js" %}
 function sendMessage() {
     const input = document.getElementById("message");
 
-    if (input.disabled) return;
+    if (input.disabled || updating || dialog.open) return;
     const message = input.value.trim();
 
     if (!message) return;
@@ -291,12 +309,19 @@ function sendMessage() {
         },
         body: JSON.stringify({
             message: message,
+            mode: byId('mode').value,
+            use_memory: byId('use-memory').checked,
             chat_id: chat_id
         })
     })
-    .then(res => {
-        if (!res.ok || res.redirected) throw new Error("Chat unavailable");
-        return res.json();
+    .then(async res => {
+        if (res.redirected) throw new Error();
+        const data = await res.json();
+        if (!res.ok) {
+            byId('notice').textContent=data.error || 'Check the message and retry.';
+            throw new Error();
+        }
+        return data;
     })
     .then(data => {
 
@@ -309,7 +334,14 @@ function sendMessage() {
         botDiv.style.whiteSpace = "pre-wrap";
         chatArea.appendChild(botDiv);
         chatArea.scrollTop = chatArea.scrollHeight;
-                // Update title
+                if(data.unsaved){
+            byId('notice').textContent='Too long to save. This reply is temporary.';
+            input.disabled=false;
+            input.value=message;
+            return;
+        }
+        byId('notice').textContent=data.memory_used?'Relevant notes used.':'No saved notes used.';
+        // Update title
         document.querySelector(".chat-header strong").textContent = data.title;
         
         if (!currentChatId) {
@@ -324,9 +356,10 @@ function sendMessage() {
 
             input.disabled = false;
 
-            setTimeout(() => {
-                location.reload();
-            }, 100);
+            const link=document.createElement("a");
+            link.href="/home/?chat_id="+currentChatId;
+            link.textContent=data.title;
+            document.querySelector(".chat-list").prepend(link);
 
             return;
         }
@@ -354,7 +387,7 @@ function sendMessage() {
         input.disabled = false;
         input.focus();
 
-        console.error(err);
+        input.value=message; userDiv.remove();
 
     });
 }

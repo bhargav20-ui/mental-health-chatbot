@@ -45,10 +45,10 @@ class ChatTests(TestCase):
     @patch.object(views, "model_client")
     def test_recent_history(self, client):
         for i in range(12):
-            ChatMessage.objects.create(user=self.user, chat=self.thread, message=f"turn-{i:02}", response="ok")
+            ChatMessage.objects.create(user=self.user, chat=self.thread, message=f"placement turn-{i:02}", response="ok")
         generate = client.return_value.models.generate_content
         generate.return_value.text = "hello"
-        result = self.call(views.chat, dict(chat_id=str(self.thread.pk), message="hi"))
+        result = self.call(views.chat, dict(chat_id=str(self.thread.pk), message="placement stress"))
         self.assertEqual(result.status_code, 200)
         prompt = generate.call_args.kwargs["contents"]
         self.assertNotIn("turn-01", prompt)

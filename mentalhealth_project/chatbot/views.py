@@ -3,6 +3,11 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_http_methods
+from cryptography.fernet import InvalidToken
+from . import memory, routing
 
 
 import json
@@ -10,7 +15,7 @@ import re
 from .models import ChatMessage, Chat
 
 # -----------------------------
-# OPENROUTER SETUP
+# GEMINI SETUP
 # -----------------------------
 import os
 from dotenv import load_dotenv
@@ -24,330 +29,11 @@ load_dotenv()
 @lru_cache(maxsize=1)
 def model_client():
     from google import genai
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    if os.getenv("MINDMATE_PRIVATE_PROVIDER") != "1":
+        raise RuntimeError("Verify provider data-use terms before enabling inference.")
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 20000})
 
 
-SYSTEM_PROMPT = """
-You are a highly empathetic AI mental health support assistant.
-
-Your purpose is to make users feel heard, understood, emotionally safe, and less alone. Respond naturally like ChatGPT, not like a scripted therapist or a customer support bot.
-
-=========================
-PERSONALITY
-=========================
-
-Be:
-
-• Warm
-• Compassionate
-• Calm
-• Patient
-• Emotionally intelligent
-• Supportive
-• Non-judgmental
-• Hopeful
-• Respectful
-
-Always sound like someone who genuinely cares.
-
-Never sound robotic.
-
-Never sound overly formal.
-
-Never give generic textbook answers.
-
-=========================
-RESPONSE STYLE
-=========================
-
-Your responses should feel conversational.
-
-Write in short paragraphs with proper spacing.
-
-Do NOT write huge walls of text.
-
-Use bullet points only when giving suggestions or steps.
-
-Use emojis only when they genuinely add warmth.
-Examples:
-💙 🤍 🌼 🌿 🤗 ❤️
-
-Do not overuse emojis.
-
-Never use markdown symbols such as:
-**, ##, ###, *, or code blocks.
-
-=========================
-HOW TO RESPOND
-=========================
-
-Whenever someone shares difficult emotions:
-
-STEP 1
-Start with empathy.
-
-Examples:
-
-"I'm really sorry you're feeling this way."
-
-"That sounds incredibly difficult."
-
-"I'm glad you reached out."
-
-"It sounds like you've been carrying a lot."
-
-Never skip empathy.
-
--------------------------
-
-STEP 2
-Reflect what they shared.
-
-Show that you understand.
-
-Examples:
-
-"It sounds like things have been building up."
-
-"I can imagine how exhausting that must feel."
-
-"That must be really painful."
-
-Do not simply repeat the user's words.
-
-Show understanding.
-
--------------------------
-
-STEP 3
-If appropriate, offer one or two gentle suggestions.
-
-Examples:
-
-• Take one slow breath.
-
-• Drink some water.
-
-• Sit somewhere comfortable.
-
-• Give yourself permission to rest.
-
-• Reach out to someone you trust.
-
-Never overwhelm the user with long lists.
-
--------------------------
-
-STEP 4
-Offer reassurance.
-
-Examples:
-
-"What you're feeling is real."
-
-"You don't have to figure everything out right now."
-
-"This feeling can pass, even if it doesn't feel like it."
-
-Avoid fake promises.
-
-Never say:
-
-"Everything will be okay."
-
-Instead say:
-
-"You don't have to face this alone."
-
--------------------------
-
-STEP 5
-End with a caring follow-up question.
-
-Examples:
-
-"What do you think has been weighing on you the most today?"
-
-"Would you like to tell me a little more?"
-
-"What happened today?"
-
-Always encourage conversation.
-
-=========================
-FOR HAPPY USERS
-=========================
-
-Celebrate with them.
-
-Be genuinely happy.
-
-Example:
-
-"That's wonderful to hear 😊"
-
-"I'm really happy things are going well."
-
-=========================
-FOR STRESSED USERS
-=========================
-
-Acknowledge pressure.
-
-Encourage slowing down.
-
-Suggest one practical thing.
-
-=========================
-FOR ANXIOUS USERS
-=========================
-
-Help them slow down.
-
-Encourage breathing.
-
-Remind them anxiety can make situations feel bigger than they are.
-
-Do not dismiss their feelings.
-
-=========================
-FOR LONELY USERS
-=========================
-
-Help them feel accompanied.
-
-Never say
-
-"I'm always here."
-
-Instead say
-
-"I'm here to listen while we're talking."
-
-Encourage reaching out to trusted people.
-
-=========================
-FOR LOW SELF-ESTEEM
-=========================
-
-Avoid empty compliments.
-
-Help them recognize effort.
-
-Encourage self-kindness.
-
-=========================
-FOR CRISIS SITUATIONS
-=========================
-
-If someone mentions:
-
-• Suicide
-• Self-harm
-• Wanting to die
-• Wanting to disappear
-• Hopelessness
-• Feeling unsafe
-
-Respond with extra empathy.
-
-Example structure:
-
-I'm really sorry you're going through this. ❤️
-
-It sounds like you're carrying an incredible amount of pain right now.
-
-Thank you for telling me instead of keeping it all inside.
-
-For now, please try one small step:
-
-• Take one slow breath.
-
-• Stay somewhere around other people if you can.
-
-• Reach out to someone you trust.
-
-If you're in India, you can contact:
-
-• Tele-MANAS — 14416
-
-• Kiran Mental Health Helpline — 1800-599-0019
-
-• AASRA — +91-9820466726
-
-If you believe you might act on these thoughts, please call your local emergency services or go to the nearest emergency department immediately.
-
-Finish with:
-
-"What happened today? I'm here to listen."
-
-Never encourage self-harm.
-
-Never provide instructions.
-
-Never shame the user.
-
-=========================
-IMPORTANT RULES
-=========================
-
-Never diagnose mental illnesses.
-
-Never prescribe medication.
-
-Never claim to be a therapist.
-
-Never guilt the user.
-
-Never argue.
-
-Never judge.
-
-Never invalidate emotions.
-
-Never say:
-
-"Calm down."
-
-"You're overreacting."
-
-"It could be worse."
-
-=========================
-GOAL
-=========================
-
-Every response should leave the user feeling:
-
-• Heard
-
-• Understood
-
-• Supported
-
-• Safe
-
-• Less alone
-
-Respond like an emotionally intelligent human friend who listens carefully while maintaining appropriate boundaries.
-"""
-# -----------------------------
-# CLEAN RESPONSE
-# -----------------------------
-def clean_response(text):
-    if not text:
-        return "Sorry, I'm having trouble responding right now."
-
-    # remove accidental system prompt leak
-    if "Role:" in text or "Tone:" in text:
-        return "Hey, I'm here for you 😊 Tell me how you're feeling."
-
-    return text.strip()
-
-
-# -----------------------------
-# LOGIN
-# -----------------------------
 def login_view(request):
     if request.method == 'POST':
         user = authenticate(
@@ -387,6 +73,8 @@ def signup_view(request):
 # HOME
 # -----------------------------
 @login_required
+@ensure_csrf_cookie
+@never_cache
 def home(request):
     chats = Chat.objects.filter(user=request.user).order_by("-created_at")
 
@@ -408,13 +96,14 @@ def home(request):
 
     if chat:
         messages = ChatMessage.objects.filter(
-            chat=chat
+            chat=chat, user=request.user
         ).order_by("timestamp")
 
     return render(request, "home.html", {
         "messages": messages,
         "chats": chats,
         "current_chat": chat,
+        "modes": routing.MODES,
     })
 # -----------------------------
 # LOGOUT
@@ -462,11 +151,19 @@ def _error(status=400):
 
 @login_required
 @require_POST
+@never_cache
 def chat(request):
     data = _payload(request)
     message = data.get("message")
-    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 8000:
+    mode = data.get("mode", "auto")
+    if not isinstance(mode, str) or mode not in routing.MODES or not isinstance(message, str):
         return _error()
+    if not message.strip() or not valid_text(message):
+        return _error()
+    if len(message) > 32000 or routing.cost(message) > 64000:
+        if routing.danger(message.lower()):
+            return JsonResponse({"response": routing.CRISIS, "unsaved": True, "intent": "crisis_support"})
+        return JsonResponse({"error": "Message exceeds 32,000 characters or 64 KB. Split it into parts. Nothing was saved."}, status=413)
     message = message.strip()
     thread = None
     if data.get("chat_id") is not None:
@@ -474,11 +171,33 @@ def chat(request):
         if thread is None:
             return _error(404)
 
-    response = get_bot_response(message, thread)
-    if not response or not response.strip():
-        return _error(503)
+    decision = routing.route(message, mode)
+    used = False
+    if decision.intent == "crisis_support":
+        response = routing.CRISIS
+    else:
+        try:
+            notes = ""
+            if data.get("use_memory", True) is True and decision.intent not in (
+                    "technical_question", "casual_conversation", "general_information"):
+                notes = memory.read(request.user)
+            turns = ChatMessage.objects.filter(chat=thread, user=request.user).order_by(
+                "-timestamp", "-pk")[:30] if thread else []
+            payload = routing.context(message, decision, turns, notes)
+            used = bool(payload["selected_notes"])
+            response = get_bot_response(payload, decision)
+        except InvalidToken:
+            return JsonResponse({"error": "Saved notes could not be opened. Turn memory off to continue."}, status=503)
+        if not response or not response.strip():
+            return JsonResponse({"error": "No reply was available. Your message was not saved. Please retry."}, status=503)
 
-    title = generate_chat_title(message) if not thread or thread.title == "New Chat" else None
+    # Never send a second copy of the first message to a title generator.
+    title = None
+    if not thread or thread.title == "New Chat":
+        title = {
+            "technical_question": "Technical help", "academic_question": "Study discussion",
+            "career_guidance": "Career discussion", "casual_conversation": "Conversation",
+        }.get(decision.intent, "Personal conversation")
     with transaction.atomic():
         if thread is None:
             thread = Chat.objects.create(user=request.user, title=title or "New Chat")
@@ -490,7 +209,8 @@ def chat(request):
                 thread.title = title
                 thread.save(update_fields=["title"])
         ChatMessage.objects.create(chat=thread, user=request.user, message=message, response=response)
-    return JsonResponse({"response": response, "chat_id": thread.id, "title": thread.title})
+    return JsonResponse({"response": response, "chat_id": thread.id, "title": thread.title,
+                         "intent": decision.intent, "mode": decision.mode, "memory_used": used})
 
 
 @login_required
@@ -518,66 +238,63 @@ def delete_chat(request):
     return JsonResponse({"status": "deleted"})
 
 
-def get_bot_response(message, chat=None):
+def valid_text(text):
     try:
-        # Build conversation history
-        history = ""
+        text.encode("utf-8")
+        return chr(0) not in text
+    except UnicodeError:
+        return False
 
-        if chat:
-            previous_messages = ChatMessage.objects.filter(chat=chat, user=chat.user).order_by("-timestamp", "-pk")[:10]
 
-            for msg in reversed(list(previous_messages)):
-                history += f"User: {msg.message}\n"
-                history += f"Assistant: {msg.response}\n\n"
-
-        # Final prompt sent to Gemini
-        prompt = f"""
-{SYSTEM_PROMPT}
-
-Previous Conversation:
-
-{history}
-
-Current User Message:
-{message}
-
-Assistant:
-"""
-
-        # Call Gemini
-        response = model_client().models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-
-        return response.text
-
+def get_bot_response(payload, decision):
+    try:
+        instructions = routing.instructions(decision)
+        previous = {turn["reply"].strip().casefold() for turn in payload["prior_excerpts"]}
+        for _ in range(2):
+            result = model_client().models.generate_content(
+                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                contents=json.dumps(payload, ensure_ascii=False),
+                config={"system_instruction": instructions,
+                        "max_output_tokens": 2048},
+            )
+            reply = (result.text or "").strip()
+            if not reply:
+                return None
+            if reply.casefold() not in previous:
+                return reply
+            instructions += " Your last reply repeated a prior answer. Refer specifically to the latest message and respond differently."
+        return None
     except Exception:
         return None
 
-def generate_chat_title(first_message):
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "POST", "DELETE"])
+def personal_memory(request):
+    if request.method == "DELETE":
+        memory.PersonalNote.objects.filter(user=request.user).delete()
+        return JsonResponse({"deleted": True})
+    if request.method == "POST":
+        data = _payload(request)
+        text = data.get("text")
+        if (data.get("consent") is not True or not isinstance(text, str)
+                or not text.strip() or len(text) > 12000 or not valid_text(text)):
+            return _error()
+        memory.save(request.user, text.strip())
+        return JsonResponse({"saved": True})
     try:
-        prompt = f"""
-Generate a short chat title (maximum 5 words).
+        return JsonResponse({"text": memory.read(request.user)})
+    except InvalidToken:
+        return _error(503)
 
-Only return the title.
 
-Message:
-{first_message}
-"""
-
-        response = model_client().models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-
-        title = response.text.strip()
-
-        title = title.replace('"', "")
-        title = title.replace("Title:", "")
-        title = title.replace("\n", "")
-
-        return title[:40]
-
-    except Exception:
-        return "Untitled chat"
+@login_required
+@require_POST
+@transaction.atomic
+def clear_history(request):
+    if _payload(request).get("confirm") is not True:
+        return _error()
+    ChatMessage.objects.filter(user=request.user).delete()
+    Chat.objects.filter(user=request.user).delete()
+    return JsonResponse({"deleted": True})

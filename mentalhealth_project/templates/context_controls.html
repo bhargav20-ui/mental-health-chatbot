@@ -1,0 +1,21 @@
+<div class="controls">
+    <label>Support
+        <select id="mode">
+            {% for key, label in modes.items %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+    </label>
+    <label><input type="checkbox" id="use-memory" checked> Use my notes</label>
+    <button type="button" id="manage">Memory & privacy</button>
+    <small id="notice" role="status">Messages and selected context go to Gemini. Avoid sharing secrets. For urgent danger, contact local emergency services.</small>
+</div>
+<dialog id="memory" aria-labelledby="memory-title">
+    <h2 id="memory-title">Your personal notes</h2>
+    <p>Save only what you want carried between chats. Use one fact per line. Relevant excerpts can be sent to Gemini. Uncheck “Use my notes” to skip saved notes for this page.</p>
+    <textarea rows="8" id="notes" aria-label="Personal notes" placeholder="For example, I’m preparing for placement interviews."></textarea>
+    <small>Up to 12,000 characters. Notes are encrypted. Chat history is stored separately and can contain information from notes. Deleting one does not erase the other.</small>
+    <p id="memory-status" role="status"></p>
+    <button id="save-note">Save and allow relevant use</button>
+    <button id="forget">Delete notes</button>
+    <button id="clear-chats">Delete all chats</button>
+    <button id="close-memory">Close</button>
+</dialog>
