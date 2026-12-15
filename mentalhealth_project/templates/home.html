@@ -241,7 +241,7 @@ button.send {
 </div>
 <script>
 
-let currentChatId = new URLSearchParams(window.location.search).get("chat_id");
+let currentChatId = {{ current_chat.id|default:"null" }};
 
 /* CSRF */
 function getCSRFToken() {
@@ -294,7 +294,10 @@ function sendMessage() {
             chat_id: chat_id
         })
     })
-    .then(res => res.json())
+    .then(res => {
+        if (!res.ok || res.redirected) throw new Error("Chat unavailable");
+        return res.json();
+    })
     .then(data => {
 
         document.getElementById("typing").remove();
@@ -302,7 +305,8 @@ function sendMessage() {
         const botDiv = document.createElement("div");
         botDiv.className = "message bot";
         
-        botDiv.innerHTML = data.response.replace(/\n/g,"<br>");
+        botDiv.textContent = data.response;
+        botDiv.style.whiteSpace = "pre-wrap";
         chatArea.appendChild(botDiv);
         chatArea.scrollTop = chatArea.scrollHeight;
                 // Update title

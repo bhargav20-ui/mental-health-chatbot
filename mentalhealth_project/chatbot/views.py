@@ -14,15 +14,19 @@ from .models import ChatMessage, Chat
 # -----------------------------
 import os
 from dotenv import load_dotenv
-from google import genai
+from django.views.decorators.http import require_POST
+from django.db import transaction
+from functools import lru_cache
 
 # Load environment variables
 load_dotenv()
 
-# Gemini client
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+@lru_cache(maxsize=1)
+def model_client():
+    from google import genai
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+
+
 SYSTEM_PROMPT = """
 You are a highly empathetic AI mental health support assistant.
 
@@ -395,7 +399,7 @@ def home(request):
                 id=chat_id,
                 user=request.user
             )
-        except Chat.DoesNotExist:
+        except (Chat.DoesNotExist, ValueError, OverflowError):
             chat = chats.first()
     else:
         chat = chats.first()
@@ -436,98 +440,83 @@ def new_chat(request):
 # -----------------------------
 # CHAT API
 # -----------------------------
+def _payload(request):
+    try:
+        data = json.loads(request.body)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _owned_chat(user, pk):
+    if type(pk) not in (int, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", str(pk)):
+        return None
+    if int(pk) > 2**63 - 1:
+        return None
+    return Chat.objects.filter(id=pk, user=user).first()
+
+
+def _error(status=400):
+    return JsonResponse({"status": "error"}, status=status)
+
+
 @login_required
+@require_POST
 def chat(request):
-    if request.method == 'POST':
-        data = json.loads(request.body)
-        message = data.get('message')
-        chat_id = data.get('chat_id')
+    data = _payload(request)
+    message = data.get("message")
+    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 8000:
+        return _error()
+    message = message.strip()
+    thread = None
+    if data.get("chat_id") is not None:
+        thread = _owned_chat(request.user, data["chat_id"])
+        if thread is None:
+            return _error(404)
 
-        # ✅ SAFE CHAT FETCH
-        if chat_id:
-            try:
-                chat = Chat.objects.get(
-                id=chat_id,
-                user=request.user
-            )
-            except Chat.DoesNotExist:
-                chat = Chat.objects.create(user=request.user)
+    response = get_bot_response(message, thread)
+    if not response or not response.strip():
+        return _error(503)
+
+    title = generate_chat_title(message) if not thread or thread.title == "New Chat" else None
+    with transaction.atomic():
+        if thread is None:
+            thread = Chat.objects.create(user=request.user, title=title or "New Chat")
         else:
-            chat = Chat.objects.create(user=request.user)
+            thread = Chat.objects.select_for_update().filter(pk=thread.pk, user=request.user).first()
+            if thread is None:
+                return _error(404)
+            if title and thread.title == "New Chat":
+                thread.title = title
+                thread.save(update_fields=["title"])
+        ChatMessage.objects.create(chat=thread, user=request.user, message=message, response=response)
+    return JsonResponse({"response": response, "chat_id": thread.id, "title": thread.title})
 
 
-        response = get_bot_response(message, chat)
-
-        if not response:
-            response = "Sorry, I'm having trouble responding right now."
-
-        # ✅ SAVE MESSAGE
-        ChatMessage.objects.create(
-            chat=chat,
-            user=request.user,
-            message=message,
-            response=response
-        )
-
-        # ✅ SET TITLE (ONLY FIRST MESSAGE)
-        if chat.title == "New Chat":
-            chat.title = generate_chat_title(message)
-            chat.save()
-
-        return JsonResponse({
-            "response": response,
-            "chat_id": chat.id,
-            "title": chat.title
-        })
-
-#------------------------------
-# RENAME CHAT
-# ------------------------------
 @login_required
+@require_POST
 def rename_chat(request):
-    if request.method == "POST":
-        data = json.loads(request.body)
-        chat_id = data.get("chat_id")
-        new_title = data.get("title")
+    data = _payload(request)
+    title = data.get("title")
+    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 200:
+        return _error()
+    thread = _owned_chat(request.user, data.get("chat_id"))
+    if not thread:
+        return _error(404)
+    thread.title = title.strip()
+    thread.save(update_fields=["title"])
+    return JsonResponse({"status": "success"})
 
-        try:
-            chat = Chat.objects.get(id=chat_id, user=request.user)
-            chat.title = new_title
-            chat.save()
-            return JsonResponse({"status": "success"})
-        except Chat.DoesNotExist:
-            return JsonResponse({"status": "error"})
-        
-# -----------------------------
-# DELETE CHAT
-# -----------------------------
+
 @login_required
+@require_POST
 def delete_chat(request):
-    if request.method == "POST":
-        data = json.loads(request.body)
-        chat_id = data.get("chat_id")
+    thread = _owned_chat(request.user, _payload(request).get("chat_id"))
+    if not thread:
+        return _error(404)
+    thread.delete()
+    return JsonResponse({"status": "deleted"})
 
-        try:
-            chat = Chat.objects.get(id=chat_id, user=request.user)
-            chat.delete()
-            return JsonResponse({"status": "deleted"})
-        except Chat.DoesNotExist:
-            return JsonResponse({"status": "error"})
-
-
-        # 🔥 FALLBACK (VERY IMPORTANT)
-        # msg = message.lower()
-
-        # if "sad" in msg:
-        #     return "I'm really sorry you're feeling this way 💙 I'm here for you."
-        # elif "stress" in msg or "anxiety" in msg:
-        #     return "Take a deep breath. You're doing your best."
-        # elif "happy" in msg:
-        #     return "That's wonderful 😊 I'm glad you're feeling happy!"
-        # elif "lonely" in msg:
-        #     return "You're not alone 🤝 I'm here with you."
-        # else:
-        #     return "Tell me more about how you're feeling 💙"
 
 def get_bot_response(message, chat=None):
     try:
@@ -535,9 +524,9 @@ def get_bot_response(message, chat=None):
         history = ""
 
         if chat:
-            previous_messages = ChatMessage.objects.filter(chat=chat).order_by("timestamp")[:10]
+            previous_messages = ChatMessage.objects.filter(chat=chat, user=chat.user).order_by("-timestamp", "-pk")[:10]
 
-            for msg in previous_messages:
+            for msg in reversed(list(previous_messages)):
                 history += f"User: {msg.message}\n"
                 history += f"Assistant: {msg.response}\n\n"
 
@@ -556,16 +545,15 @@ Assistant:
 """
 
         # Call Gemini
-        response = client.models.generate_content(
+        response = model_client().models.generate_content(
             model="gemini-2.5-flash",
             contents=prompt,
         )
 
         return response.text
 
-    except Exception as e:
-        print("FULL ERROR:", e)
-        return f"Error: {e}"
+    except Exception:
+        return None
 
 def generate_chat_title(first_message):
     try:
@@ -578,7 +566,7 @@ Message:
 {first_message}
 """
 
-        response = client.models.generate_content(
+        response = model_client().models.generate_content(
             model="gemini-2.5-flash",
             contents=prompt,
         )
@@ -592,4 +580,4 @@ Message:
         return title[:40]
 
     except Exception:
-        return first_message[:30]
+        return "Untitled chat"
