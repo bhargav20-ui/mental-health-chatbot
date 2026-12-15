@@ -1,7 +1,7 @@
 ﻿# 🧠 Mental Health AI Chatbot
 https://mental-health-chatbot-qk8w.onrender.com/
 
-An AI-powered mental health support chatbot built using **Django** and **OpenRouter (LLMs)**.
+An AI-powered mental health support chatbot built with **Django** and the **Google Gemini API**. It is a student project and a supportive conversation tool, not a clinical service.
 This application provides a safe, supportive, and interactive environment where users can express their thoughts and receive empathetic, human-like responses.
 
 ---
@@ -53,7 +53,7 @@ The system uses **Large Language Models (LLMs)** to generate responses that are 
 | Backend    | Django (Python)       |
 | Frontend   | HTML, CSS, JavaScript |
 | Database   | SQLite (default)      |
-| AI API     | OpenRouter (LLMs)     |
+| AI API     | Google Gemini API     |
 | Deployment | Render                |
 
 ---
@@ -106,7 +106,11 @@ venv\Scripts\activate   # Windows
 
 ---
 
-### 3️⃣ Install Dependencies
+### 3️⃣ Configure environment
+
+Copy `.env.example` to `.env`, then set `DJANGO_SECRET_KEY` and `GEMINI_API_KEY`. Never commit `.env` or a SQLite database.
+
+### 4️⃣ Install Dependencies
 
 ```
 pip install -r requirements.txt
@@ -152,9 +156,16 @@ cd mentalhealth_project && gunicorn mentalhealth_project.wsgi:application
 
 ---
 
+## Safety, privacy and limitations
+
+- The chatbot is not a therapist, medical professional, diagnostic tool, or emergency service. It must not be used as a substitute for professional care.
+- AI-generated responses can be inaccurate or unsuitable. Users should be encouraged to contact trusted people and qualified professionals when they need support.
+- Do not enter highly sensitive personal information. Chat history is stored by the application and must be protected with a persistent, access-controlled database before production use.
+- Crisis responses should direct users to locally verified emergency and crisis-support services. The chatbot must never claim that it can monitor or intervene in an emergency.
+
 ## 🔐 Security Notes
 
-* API keys are stored using environment variables
+* Django's secret key and API keys are read from environment variables
 * `.env` file is excluded via `.gitignore`
 * Never expose API keys in code
 * Always use environment variables in production
